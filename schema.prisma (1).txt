@@ -1,0 +1,758 @@
+// MediKa SaaS - Schéma Prisma Complet
+// Copyright: TOMI NGATCHOU Raphaël
+// Version: 1.0.0
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum UserRole {
+  SUPER_ADMIN
+  CLINIC_ADMIN
+  DOCTOR
+  NURSE
+  SECRETARY
+  PHARMACIST
+  LAB_TECH
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum BloodGroup {
+  A_PLUS
+  A_MINUS
+  B_PLUS
+  B_MINUS
+  AB_PLUS
+  AB_MINUS
+  O_PLUS
+  O_MINUS
+  UNKNOWN
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum AppointmentType {
+  CONSULTATION
+  FOLLOW_UP
+  EMERGENCY
+  TELECONSULTATION
+  PROCEDURE
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PAID
+  PARTIAL
+  OVERDUE
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  MOBILE_MONEY_MTN
+  MOBILE_MONEY_ORANGE
+  MOBILE_MONEY_MOOV
+  BANK_TRANSFER
+  INSURANCE
+  CARD
+}
+
+enum SubscriptionPlan {
+  STARTER
+  PRO
+  CLINIC
+  ENTERPRISE
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIAL
+  SUSPENDED
+  CANCELLED
+  PAST_DUE
+}
+
+enum LabTestStatus {
+  REQUESTED
+  SAMPLE_COLLECTED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum StockAlertLevel {
+  NORMAL
+  LOW
+  CRITICAL
+  OUT_OF_STOCK
+}
+
+// ─────────────────────────────────────────────
+// CLINIC (Tenant)
+// ─────────────────────────────────────────────
+
+model Clinic {
+  id              String   @id @default(cuid())
+  name            String
+  slug            String   @unique
+  address         String?
+  city            String?
+  country         String   @default("CM")
+  phone           String?
+  email           String?
+  website         String?
+  logoUrl         String?
+  licenseNumber   String?
+  taxNumber       String?
+  timezone        String   @default("Africa/Douala")
+  currency        String   @default("XAF")
+  
+  // SaaS Subscription
+  subscription    Subscription?
+  
+  // Relations
+  users           User[]
+  patients        Patient[]
+  appointments    Appointment[]
+  consultations   Consultation[]
+  invoices        Invoice[]
+  medications     Medication[]
+  labTests        LabTest[]
+  rooms           Room[]
+  auditLogs       AuditLog[]
+  
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@map("clinics")
+}
+
+// ─────────────────────────────────────────────
+// SUBSCRIPTION (SaaS)
+// ─────────────────────────────────────────────
+
+model Subscription {
+  id                    String             @id @default(cuid())
+  clinicId              String             @unique
+  clinic                Clinic             @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  
+  plan                  SubscriptionPlan   @default(STARTER)
+  status                SubscriptionStatus @default(TRIAL)
+  
+  // Limits per plan
+  maxDoctors            Int                @default(1)
+  maxPatients           Int                @default(500)
+  maxStorageGB          Float              @default(5)
+  
+  // Stripe
+  stripeCustomerId      String?
+  stripeSubscriptionId  String?
+  stripePriceId         String?
+  
+  // Billing
+  billingEmail          String?
+  billingCycle          String             @default("monthly") // monthly | yearly
+  amount                Float              @default(0)
+  
+  trialEndsAt           DateTime?
+  currentPeriodStart    DateTime?
+  currentPeriodEnd      DateTime?
+  cancelledAt           DateTime?
+  
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  
+  @@map("subscriptions")
+}
+
+// ─────────────────────────────────────────────
+// USER
+// ─────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(cuid())
+  clinicId        String?
+  clinic          Clinic?   @relation(fields: [clinicId], references: [id])
+  
+  email           String    @unique
+  emailVerified   DateTime?
+  passwordHash    String?
+  
+  firstName       String
+  lastName        String
+  phone           String?
+  avatarUrl       String?
+  
+  role            UserRole  @default(DOCTOR)
+  
+  // Doctor-specific
+  specialty       String?
+  licenseNumber   String?
+  consultationFee Float?
+  bio             String?
+  
+  // Settings
+  language        String    @default("fr")
+  notifications   Json?     @default("{}")
+  
+  isActive        Boolean   @default(true)
+  lastLoginAt     DateTime?
+  
+  // Relations
+  accounts        Account[]
+  sessions        Session[]
+  consultations   Consultation[]   @relation("DoctorConsultations")
+  appointments    Appointment[]    @relation("DoctorAppointments")
+  prescriptions   Prescription[]
+  auditLogs       AuditLog[]
+  
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expires      DateTime
+  
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+  
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ─────────────────────────────────────────────
+// PATIENT
+// ─────────────────────────────────────────────
+
+model Patient {
+  id                String     @id @default(cuid())
+  clinicId          String
+  clinic            Clinic     @relation(fields: [clinicId], references: [id])
+  
+  patientNumber     String     // Auto-generated: P-2024-00001
+  
+  // Identity
+  firstName         String
+  lastName          String
+  dateOfBirth       DateTime?
+  gender            Gender?
+  
+  // Contact
+  phone             String?
+  phone2            String?
+  email             String?
+  address           String?
+  city              String?
+  country           String     @default("CM")
+  
+  // Emergency contact
+  emergencyName     String?
+  emergencyPhone    String?
+  emergencyRelation String?
+  
+  // Medical info
+  bloodGroup        BloodGroup @default(UNKNOWN)
+  allergies         String[]   @default([])
+  chronicDiseases   String[]   @default([])
+  medicalHistory    String?
+  
+  // Insurance
+  insuranceProvider String?
+  insuranceNumber   String?
+  
+  // Profile photo
+  photoUrl          String?
+  
+  // Documents
+  documents         PatientDocument[]
+  
+  // Relations
+  appointments      Appointment[]
+  consultations     Consultation[]
+  invoices          Invoice[]
+  labTests          LabTest[]
+  vitalSigns        VitalSign[]
+  
+  isActive          Boolean    @default(true)
+  createdAt         DateTime   @default(now())
+  updatedAt         DateTime   @updatedAt
+  
+  @@unique([clinicId, patientNumber])
+  @@map("patients")
+}
+
+model PatientDocument {
+  id          String   @id @default(cuid())
+  patientId   String
+  patient     Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  
+  name        String
+  type        String   // pdf, image, etc.
+  url         String
+  size        Int?
+  description String?
+  
+  uploadedAt  DateTime @default(now())
+  
+  @@map("patient_documents")
+}
+
+// ─────────────────────────────────────────────
+// VITAL SIGNS
+// ─────────────────────────────────────────────
+
+model VitalSign {
+  id              String   @id @default(cuid())
+  patientId       String
+  patient         Patient  @relation(fields: [patientId], references: [id])
+  consultationId  String?
+  consultation    Consultation? @relation(fields: [consultationId], references: [id])
+  
+  weight          Float?   // kg
+  height          Float?   // cm
+  temperature     Float?   // °C
+  bloodPressureSys Int?    // mmHg systolic
+  bloodPressureDia Int?    // mmHg diastolic
+  heartRate       Int?     // bpm
+  oxygenSat       Float?   // SpO2 %
+  glucoseLevel    Float?   // mg/dL
+  respiratoryRate Int?
+  
+  notes           String?
+  recordedAt      DateTime @default(now())
+  recordedBy      String?  // userId
+  
+  @@map("vital_signs")
+}
+
+// ─────────────────────────────────────────────
+// APPOINTMENT
+// ─────────────────────────────────────────────
+
+model Appointment {
+  id              String            @id @default(cuid())
+  clinicId        String
+  clinic          Clinic            @relation(fields: [clinicId], references: [id])
+  
+  patientId       String
+  patient         Patient           @relation(fields: [patientId], references: [id])
+  
+  doctorId        String
+  doctor          User              @relation("DoctorAppointments", fields: [doctorId], references: [id])
+  
+  roomId          String?
+  room            Room?             @relation(fields: [roomId], references: [id])
+  
+  startTime       DateTime
+  endTime         DateTime
+  duration        Int               @default(30) // minutes
+  
+  type            AppointmentType   @default(CONSULTATION)
+  status          AppointmentStatus @default(PENDING)
+  
+  reason          String?
+  notes           String?
+  
+  // Teleconsultation
+  meetingUrl      String?
+  meetingId       String?
+  
+  // Reminders
+  reminderSentAt  DateTime?
+  
+  consultation    Consultation?
+  
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  
+  @@map("appointments")
+}
+
+// ─────────────────────────────────────────────
+// ROOM
+// ─────────────────────────────────────────────
+
+model Room {
+  id           String        @id @default(cuid())
+  clinicId     String
+  clinic       Clinic        @relation(fields: [clinicId], references: [id])
+  
+  name         String
+  type         String        @default("consultation") // consultation, procedure, lab
+  floor        String?
+  isActive     Boolean       @default(true)
+  
+  appointments Appointment[]
+  
+  @@map("rooms")
+}
+
+// ─────────────────────────────────────────────
+// CONSULTATION (Dossier Médical)
+// ─────────────────────────────────────────────
+
+model Consultation {
+  id              String         @id @default(cuid())
+  clinicId        String
+  clinic          Clinic         @relation(fields: [clinicId], references: [id])
+  
+  patientId       String
+  patient         Patient        @relation(fields: [patientId], references: [id])
+  
+  doctorId        String
+  doctor          User           @relation("DoctorConsultations", fields: [doctorId], references: [id])
+  
+  appointmentId   String?        @unique
+  appointment     Appointment?   @relation(fields: [appointmentId], references: [id])
+  
+  consultationNumber String
+  
+  // Clinical data
+  chiefComplaint  String?
+  symptoms        String?
+  examination     String?
+  diagnosis       String?
+  diagnosisCode   String?        // ICD-10
+  treatment       String?
+  notes           String?
+  followUpDate    DateTime?
+  
+  // Vital signs
+  vitalSigns      VitalSign[]
+  
+  // Documents
+  attachments     ConsultationAttachment[]
+  
+  // Prescriptions & Labs
+  prescriptions   Prescription[]
+  labRequests     LabTest[]
+  
+  // Invoice
+  invoice         Invoice?
+  
+  consultedAt     DateTime       @default(now())
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  
+  @@unique([clinicId, consultationNumber])
+  @@map("consultations")
+}
+
+model ConsultationAttachment {
+  id             String       @id @default(cuid())
+  consultationId String
+  consultation   Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  
+  name           String
+  type           String
+  url            String
+  size           Int?
+  
+  uploadedAt     DateTime     @default(now())
+  
+  @@map("consultation_attachments")
+}
+
+// ─────────────────────────────────────────────
+// PRESCRIPTION (Ordonnance)
+// ─────────────────────────────────────────────
+
+model Prescription {
+  id              String               @id @default(cuid())
+  consultationId  String
+  consultation    Consultation         @relation(fields: [consultationId], references: [id])
+  
+  doctorId        String
+  doctor          User                 @relation(fields: [doctorId], references: [id])
+  
+  prescriptionNumber String
+  
+  items           PrescriptionItem[]
+  
+  instructions    String?
+  validity        Int?                 // days
+  
+  issuedAt        DateTime             @default(now())
+  
+  @@map("prescriptions")
+}
+
+model PrescriptionItem {
+  id             String       @id @default(cuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  
+  medicationName String
+  dosage         String       // ex: 500mg
+  form           String?      // comprimé, sirop, injection
+  frequency      String       // ex: 3x/jour
+  duration       String       // ex: 7 jours
+  instructions   String?      // ex: avant les repas
+  quantity       Int?
+  
+  @@map("prescription_items")
+}
+
+// ─────────────────────────────────────────────
+// LAB TEST (Laboratoire)
+// ─────────────────────────────────────────────
+
+model LabTest {
+  id              String        @id @default(cuid())
+  clinicId        String
+  clinic          Clinic        @relation(fields: [clinicId], references: [id])
+  
+  patientId       String
+  patient         Patient       @relation(fields: [patientId], references: [id])
+  
+  consultationId  String?
+  consultation    Consultation? @relation(fields: [consultationId], references: [id])
+  
+  testNumber      String
+  
+  testName        String
+  testCategory    String?       // Biologie, Imagerie, Bactériologie
+  urgency         Boolean       @default(false)
+  
+  status          LabTestStatus @default(REQUESTED)
+  
+  requestedBy     String        // doctorId
+  requestedAt     DateTime      @default(now())
+  
+  // Results
+  resultUrl       String?       // PDF
+  resultData      Json?
+  resultNotes     String?
+  completedAt     DateTime?
+  
+  cost            Float?
+  
+  @@unique([clinicId, testNumber])
+  @@map("lab_tests")
+}
+
+// ─────────────────────────────────────────────
+// MEDICATION / PHARMACIE
+// ─────────────────────────────────────────────
+
+model Medication {
+  id              String          @id @default(cuid())
+  clinicId        String
+  clinic          Clinic          @relation(fields: [clinicId], references: [id])
+  
+  name            String
+  genericName     String?
+  category        String?         // Antibiotique, Analgésique, etc.
+  form            String?         // Comprimé, Sirop, Injection
+  dosageStrength  String?         // 500mg, 250mg/5ml
+  manufacturer    String?
+  barcode         String?
+  
+  // Stock
+  stockQuantity   Int             @default(0)
+  minStockLevel   Int             @default(10)
+  alertLevel      StockAlertLevel @default(NORMAL)
+  
+  // Pricing
+  buyingPrice     Float?
+  sellingPrice    Float?
+  
+  expiryDate      DateTime?
+  batchNumber     String?
+  
+  stockMovements  StockMovement[]
+  
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  
+  @@map("medications")
+}
+
+model StockMovement {
+  id           String     @id @default(cuid())
+  medicationId String
+  medication   Medication @relation(fields: [medicationId], references: [id])
+  
+  type         String     // IN | OUT | ADJUSTMENT | EXPIRED
+  quantity     Int
+  reason       String?
+  reference    String?    // invoiceId, etc.
+  
+  balanceBefore Int
+  balanceAfter  Int
+  
+  performedBy  String     // userId
+  performedAt  DateTime   @default(now())
+  
+  @@map("stock_movements")
+}
+
+// ─────────────────────────────────────────────
+// INVOICE (Facturation)
+// ─────────────────────────────────────────────
+
+model Invoice {
+  id              String        @id @default(cuid())
+  clinicId        String
+  clinic          Clinic        @relation(fields: [clinicId], references: [id])
+  
+  patientId       String
+  patient         Patient       @relation(fields: [patientId], references: [id])
+  
+  consultationId  String?       @unique
+  consultation    Consultation? @relation(fields: [consultationId], references: [id])
+  
+  invoiceNumber   String
+  
+  items           InvoiceItem[]
+  payments        Payment[]
+  
+  subtotal        Float
+  discount        Float         @default(0)
+  tax             Float         @default(0)
+  total           Float
+  amountPaid      Float         @default(0)
+  amountDue       Float
+  
+  status          InvoiceStatus @default(DRAFT)
+  
+  notes           String?
+  dueDate         DateTime?
+  
+  issuedAt        DateTime      @default(now())
+  paidAt          DateTime?
+  
+  @@unique([clinicId, invoiceNumber])
+  @@map("invoices")
+}
+
+model InvoiceItem {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  
+  description String
+  category    String? // Consultation, Examen, Médicament, Acte
+  quantity    Int     @default(1)
+  unitPrice   Float
+  discount    Float   @default(0)
+  total       Float
+  
+  @@map("invoice_items")
+}
+
+model Payment {
+  id            String        @id @default(cuid())
+  invoiceId     String
+  invoice       Invoice       @relation(fields: [invoiceId], references: [id])
+  
+  amount        Float
+  method        PaymentMethod @default(CASH)
+  reference     String?       // Mobile money transaction ID
+  
+  notes         String?
+  paidAt        DateTime      @default(now())
+  recordedBy    String        // userId
+  
+  @@map("payments")
+}
+
+// ─────────────────────────────────────────────
+// AUDIT LOG
+// ─────────────────────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  clinicId   String?
+  clinic     Clinic?  @relation(fields: [clinicId], references: [id])
+  
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  
+  action     String   // CREATE, UPDATE, DELETE, VIEW, LOGIN, LOGOUT
+  resource   String   // Patient, Consultation, Invoice, etc.
+  resourceId String?
+  
+  details    Json?
+  ipAddress  String?
+  userAgent  String?
+  
+  createdAt  DateTime @default(now())
+  
+  @@map("audit_logs")
+}
+
+// ─────────────────────────────────────────────
+// NOTIFICATION
+// ─────────────────────────────────────────────
+
+model Notification {
+  id         String   @id @default(cuid())
+  userId     String
+  
+  title      String
+  message    String
+  type       String   // appointment, lab_result, invoice, system
+  link       String?
+  
+  isRead     Boolean  @default(false)
+  readAt     DateTime?
+  
+  createdAt  DateTime @default(now())
+  
+  @@map("notifications")
+}
